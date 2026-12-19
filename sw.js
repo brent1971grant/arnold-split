@@ -1,4 +1,4 @@
-const CACHE = 'arnold-split-v19';
+const CACHE = 'arnold-split-v20';
 const SHELL = [
   './',
   './index.html',

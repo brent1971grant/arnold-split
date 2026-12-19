@@ -35,7 +35,7 @@
     --soft:#eaeef2; --field:#ffffff; --field-line:#d3dae1; --accent:#16324F; --link:#2276b3;
     --btn2:#39566f; --note:#fff6df; --toast-bg:#16212c; --toast-ink:#ffffff; --chart-ink:#16324F;
     --shadow:0 1px 3px rgba(16,30,45,.08); --brass:#a77a22;
-    --cb:#EBF5FB; --sa:#F5EEF8; --lg:#FEF9E7; --rr:#F2F3F4;
+    --ub:#E8F6F1; --ub-d:#177a5b; --cb:#EBF5FB; --sa:#F5EEF8; --lg:#FEF9E7; --rr:#F2F3F4;
     --cb-d:#2E86C1; --sa-d:#8E44AD; --lg-d:#9c7f0a; --rr-d:#6f7d86;
     --good:#1e8449; --bad:#c0392b; --warn:#c27c0e;
     --disp:"Big Shoulders Display","Oswald","Arial Narrow",sans-serif;
@@ -47,7 +47,7 @@
     --soft:#1e2b38; --field:#0f1922; --field-line:#2d3c4b; --accent:#3a6d9e; --link:#7fb8e6;
     --btn2:#2a3d50; --note:#2e2714; --toast-bg:#e7ecf1; --toast-ink:#0c141c; --chart-ink:#cdd7e1;
     --shadow:0 0 0 1px var(--line); --brass:#d6a64a;
-    --cb:#12283a; --sa:#24192e; --lg:#2a2411; --rr:#1c232a;
+    --ub:#102c25; --ub-d:#5cc9a4; --cb:#12283a; --sa:#24192e; --lg:#2a2411; --rr:#1c232a;
     --cb-d:#62b0e6; --sa-d:#c39ad6; --lg-d:#dcb53a; --rr-d:#9aa7b1;
     --good:#4fbf83; --bad:#ef6f62; --warn:#f0ae4c;
     color-scheme:dark;
@@ -255,14 +255,21 @@
 /* ====================== DATA ====================== */
 const SEED = [];
 
-const FOCI = ['Chest & Back','Shoulders & Arms','Legs','Rest & Recover'];
-const TYPES = FOCI.slice(0,3);
-const COLORS = {'Chest & Back':'var(--cb)','Shoulders & Arms':'var(--sa)','Legs':'var(--lg)','Rest & Recover':'var(--rr)'};
-const DCOLORS = {'Chest & Back':'var(--cb-d)','Shoulders & Arms':'var(--sa-d)','Legs':'var(--lg-d)','Rest & Recover':'var(--rr-d)'};
-const APP_VERSION = 19;
+const FOCI = ['Upper Body','Legs','Rest & Recover'];
+// The two day types used up to v19. Days logged then keep their names, colours and lifts.
+const OLD_TYPES = ['Chest & Back','Shoulders & Arms'];
+const TYPES = ['Upper Body','Legs'].concat(OLD_TYPES);
+const COLORS = {'Upper Body':'var(--ub)','Chest & Back':'var(--cb)','Shoulders & Arms':'var(--sa)','Legs':'var(--lg)','Rest & Recover':'var(--rr)'};
+const DCOLORS = {'Upper Body':'var(--ub-d)','Chest & Back':'var(--cb-d)','Shoulders & Arms':'var(--sa-d)','Legs':'var(--lg-d)','Rest & Recover':'var(--rr-d)'};
+const APP_VERSION = 20;
 const TAGS = ['Shoulder','Sleep','Energy','Carbs','Protein'];
 // The first lift of each session - its heaviest working set is the strength marker.
-const TOP_LIFT = {'Chest & Back':'Incline Dumbbell Press','Shoulders & Arms':'Seated Barbell Overhead Press','Legs':'Machine Hack Squats'};
+const TOP_LIFT = {'Upper Body':'Chest Press','Chest & Back':'Incline Dumbbell Press','Shoulders & Arms':'Seated Barbell Overhead Press','Legs':'Machine Hack Squats'};
+// Daily walks, ticked by hand every day, rest days too. Kept in the day's tags, so they
+// sync and back up without a new database column.
+const WALKS = [['Walk AM','Morning walk'],['Walk PM','Evening walk']];
+const isWalk = t => WALKS.some(w => w[0] === t);
+const topicTags = r => (Array.isArray(r.tags) ? r.tags : []).filter(t => !isWalk(t));
 // Exact column list for training_log, so every row sent to the server has the same shape.
 const COLS = ['date','day','week','focus','target_muscles','status','trained_as','body_weight','notes','updated_at','top_set','tags'];
 // top_reps is sent only once the server has that column (seen on a pull), so a database
@@ -314,13 +321,21 @@ function toServer(r, cols){ const o = {}; (cols || (repsCol ? ALL_COLS : COLS)).
 
 /* ============ ROLLING SCHEDULE (never runs out) ============ */
 const MUSCLES = {
+  'Upper Body':'Chest, Back, Shoulders, Biceps, Triceps',
   'Chest & Back':'Pectorals, Lats, Rhomboids, Traps',
   'Shoulders & Arms':'Deltoids (Front/Side/Rear), Biceps, Triceps',
   'Legs':'Quads, Hamstrings, Glutes, Calves',
   'Rest & Recover':'Full Muscle & CNS Recovery'
 };
-const ROT = ['Chest & Back','Shoulders & Arms','Legs'];
+const WEEK_MON = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const DAYNAMES = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+// Training days take turns from Monday: Upper Body, Legs, Upper Body, Legs, Upper Body.
+// With Monday and Thursday off: Tue upper, Wed legs, Fri upper, Sat legs, Sun upper.
+function focusFor(dayName){
+  if(restDays().includes(dayName)) return 'Rest & Recover';
+  const i = WEEK_MON.filter(d => !restDays().includes(d)).indexOf(dayName);
+  return i % 2 ? 'Legs' : 'Upper Body';
+}
 function addDays(iso, n){
   const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n);
   return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
@@ -328,7 +343,7 @@ function addDays(iso, n){
 function dayNameOf(iso){ return DAYNAMES[new Date(iso + 'T12:00:00').getDay()]; }
 // Keeps the programme permanently stocked: whenever fewer than 21 days remain, it
 // tops the schedule up to 12 weeks ahead of today, continuing the same pattern
-// (Mon & Thu rest, rotation rolling across training days). It fills to a date rather
+// (focusFor: rest days off, Upper Body and Legs taking turns). It fills to a date rather
 // than adding a fixed block, so it also catches up if the app has not been opened
 // for months instead of falling short.
 function extendScheduleIfNeeded(force){
@@ -338,19 +353,12 @@ function extendScheduleIfNeeded(force){
   const topUpWhenBelow = addDays(todayStr(), 21);
   const fillUntil = addDays(todayStr(), 84);
   if(!force && last.date >= topUpWhenBelow) return 0;
-  let rot = 0;
-  for(let i = sorted.length - 1; i >= 0; i--){
-    const idx = ROT.indexOf(sorted[i].focus);
-    if(idx >= 0){ rot = (idx + 1) % 3; break; }
-  }
   let week = last.week, date = last.date, added = 0, guard = 0;
   while(date < fillUntil && guard++ < 1500){
     date = addDays(date, 1);
     const dn = dayNameOf(date);
     if(dn === 'Monday') week++;
-    let focus;
-    if(restDays().includes(dn)){ focus = 'Rest & Recover'; }
-    else { focus = ROT[rot]; rot = (rot + 1) % 3; }
+    const focus = focusFor(dn);
     if(byDate(date)) continue;
     rows.push({ date, day: dn, week, focus, target_muscles: MUSCLES[focus],
       status: 'Planned', trained_as: focus, body_weight: null, notes: null,
@@ -372,12 +380,12 @@ function computeMetrics(rows, todayISO, g){
   // every past day, plus today once it has been marked.
   const isDue = r => r.date < todayISO || (r.date === todayISO && r.status !== 'Planned');
   const due = rows.filter(isDue);
-  const types = ['Chest & Back','Shoulders & Arms','Legs'];
+  const types = ['Upper Body','Legs','Chest & Back','Shoulders & Arms'];
   const perType = types.map(t => {
     const sched = due.filter(r => r.focus === t).length;
     const comp = due.filter(r => r.trained_as === t && r.status === 'Completed').length;
     return { type:t, sched, comp, pct: sched ? comp/sched : 0 };
-  });
+  }).filter(p => p.sched || p.comp);
   const completed = due.filter(doneTraining).length;
   const missed = due.filter(r => r.status === 'Missed').length;
   // Past training days never marked either way.
@@ -481,8 +489,8 @@ function e1rm(kg, reps){
   return reps === 1 ? +kg : +(kg * (1 + reps / 30)).toFixed(1);
 }
 function strengthStats(rows){
-  const types = ['Chest & Back','Shoulders & Arms','Legs'];
-  const lifts = {'Chest & Back':'Incline Dumbbell Press','Shoulders & Arms':'Seated Barbell Overhead Press','Legs':'Machine Hack Squats'};
+  const types = ['Upper Body','Legs','Chest & Back','Shoulders & Arms'];
+  const lifts = {'Upper Body':'Chest Press','Chest & Back':'Incline Dumbbell Press','Shoulders & Arms':'Seated Barbell Overhead Press','Legs':'Machine Hack Squats'};
   return types.map(type => {
     const pts = rows.filter(r => r.top_set != null && (r.trained_as || r.focus) === type).sort((a,b) => a.date < b.date ? -1 : 1);
     if(!pts.length) return { type, lift: lifts[type], n: 0 };
@@ -499,7 +507,7 @@ function strengthVsWeight(rows, weights, avg7){
   const logs = rows.filter(r => r.top_set != null).sort((a,b) => a.date < b.date ? -1 : 1);
   if(!logs.length || !weights.length) return null;
   const day = d => Math.round(Date.parse(d) / 86400000);
-  const lifts = ['Chest & Back','Shoulders & Arms','Legs'].map(type => {
+  const lifts = ['Upper Body','Legs','Chest & Back','Shoulders & Arms'].map(type => {
     const pts = logs.filter(r => (r.trained_as || r.focus) === type);
     if(pts.length < 2) return null;
     const base = +pts[0].top_set;
@@ -678,6 +686,7 @@ async function sync(){
     await syncGoals();
     await pullWorkouts();
     await pullHealth();
+    applyNewWeek();
     const auto = autoComplete();
     if(rows.length) extendScheduleIfNeeded();
     if(dirty.size) await pushRows(rows.filter(r => dirty.has(r.date)));
@@ -719,30 +728,29 @@ function signOut(){
 }
 
 /* ====================== UI ====================== */
+// Third entry: the pair to do back to back, so a session fits in an hour.
 const GUIDE = [
-  { focus: 'Chest & Back', items: [
-    ['Incline Dumbbell Press', '4 x 8-12'],
-    ['Barbell Rows', '4 x 6-10'],
-    ['Flat Barbell Bench Press', '3 x 8-10'],
-    ['Lat Pulldowns or Pullups', '4 x 10-12'],
-    ['Cable Crossovers', '3 x 15'],
-    ['Hyperextensions', '3 x 12']
-  ]},
-  { focus: 'Shoulders & Arms', items: [
-    ['Seated Barbell Overhead Press', '4 x 8-10'],
-    ['Dumbbell Lateral Raises', '4 x 12-15'],
-    ['Incline Dumbbell Bicep Curls', '3 x 10-12'],
-    ['Tricep Overhead Extensions', '3 x 10-12'],
-    ['Hammer Curls', '3 x 12'],
-    ['Tricep Rope Pushdowns', '3 x 15']
-  ]},
+  { focus: 'Upper Body', items: [
+    ['Chest Press', '3 x 8-12', 1],
+    ['Barbell Rows', '3 x 8-10', 1],
+    ['Cable Flies', '3 x 12-15', 2],
+    ['Lat Pulldowns or Pull-ups', '3 x 10-12', 2],
+    ['Standing Overhead Press', '3 x 8-10', 3],
+    ['Dumbbell Lateral Raises', '3 x 12-15', 3],
+    ['Barbell Curls', '3 x 10-12', 4],
+    ['Tricep Overhead Extensions', '3 x 10-12', 4],
+    ['Hammer Curls', '3 x 12', 5],
+    ['Tricep Rope Pushdowns', '3 x 15', 5],
+    ['Stomach Crunches', '4 x 25']
+  ], note: 'Do each pair back to back, then rest. 60 minutes at most: if time runs short, drop the third set of biceps and triceps.' },
   { focus: 'Legs', items: [
-    ['Machine Hack Squats', '4 x 6-8'],
-    ['Kick Backs', '4 x 8-12'],
-    ['Leg Press', '3 x 10-12'],
-    ['Seated Leg Curls', '3 x 12-15'],
-    ['Standing Calf Raises', '4 x 15-20']
-  ]}
+    ['Machine Hack Squats', '3 x 6-8'],
+    ['Leg Extensions', '3 x 12-15'],
+    ['Seated Leg Curls or Hip Extensions', '3 x 12-15'],
+    ['Hip Thrusts', '3 x 8-12'],
+    ['Seated Calf Raises', '3 x 15-20'],
+    ['Stomach Crunches', '4 x 25']
+  ], note: '60 minutes at most.' }
 ];
 function renderGuide(){
   const el = document.getElementById('view-guide');
@@ -750,8 +758,9 @@ function renderGuide(){
     <div class="card" style="border-left:6px solid ${DCOLORS[g.focus]}">
       <h2 style="color:${DCOLORS[g.focus]}">${g.focus}</h2>
       <table>${g.items.map((i, n) =>
-        `<tr><td style="font-weight:600">${i[0]}${n === 0 ? ' <span class="wtag">log top set</span>' : ''}</td><td class="num" style="white-space:nowrap;color:var(--muted)">${i[1]}</td></tr>`).join('')}
+        `${i[2] && (n === 0 || g.items[n - 1][2] !== i[2]) ? `<tr><td colspan="2" class="eyebrow" style="padding-top:12px">Pair ${i[2]}</td></tr>` : ''}<tr><td style="font-weight:600">${i[0]}${n === 0 ? ' <span class="wtag">log top set</span>' : ''}</td><td class="num" style="white-space:nowrap;color:var(--muted)">${i[1]}</td></tr>`).join('')}
       </table>
+      <p class="muted" style="margin:10px 0 0">${g.note}</p>
     </div>`).join('') +
     '<p class="muted" style="text-align:center">Sets x reps. Order as programmed.</p>';
 }
@@ -870,7 +879,7 @@ function renderToday(){
   const type = r.trained_as || r.focus;
   const lift = TOP_LIFT[type];
   const prev = lift ? lastTopSet(type, r.date) : null;
-  const tags = Array.isArray(r.tags) ? r.tags : [];
+  const tags = topicTags(r), walked = Array.isArray(r.tags) ? r.tags : [];
   const parsed = parseNotes(r.notes);
   const offplan = r.status === 'Completed' && r.trained_as !== r.focus;
   el.innerHTML = `
@@ -885,8 +894,10 @@ function renderToday(){
         <button class="big ${r.status==='Missed'?'on-miss':''}" onclick="mark('Missed')">&#10007; Missed</button>
         <button class="big ${r.status==='Planned'?'on-plan':''}" onclick="mark('Planned')">Planned</button>
       </div>
+      ${r.date <= todayStr() ? `<label class="fld">Walks</label>
+      <div class="btn-row" style="margin-top:0">${WALKS.map(([k, l]) => `<button class="big ${walked.includes(k) ? 'on-done' : ''}" aria-pressed="${walked.includes(k)}" onclick="toggleWalk('${k}')">${walked.includes(k) ? '&#10003; ' : ''}${l}</button>`).join('')}</div>` : ''}
       <label class="fld">Trained as (change only if off-plan)</label>
-      <div class="chips">${FOCI.map(f =>
+      <div class="chips">${[...new Set([...FOCI, ...[r.focus, r.trained_as].filter(f => OLD_TYPES.includes(f))])].map(f =>
         `<button class="chip ${r.trained_as===f?'sel':''}" onclick="setTrainedAs('${f.replace(/'/g,"\\'")}')">${f}</button>`).join('')}
       </div>
       ${lift ? `<label class="fld">Top set: ${lift} (kg${/Dumbbell/.test(lift) ? ' per dumbbell' : ''} &times; reps)</label>
@@ -947,6 +958,14 @@ function mark(status){
   setField(d, 'status', status);
   if(status === 'Completed' && (r.trained_as == null || r.trained_as === '')) setField(d, 'trained_as', r.focus);
   toast(status === 'Completed' ? 'Session logged \u{1F4AA}' : 'Saved');
+  render(true);
+}
+function toggleWalk(k){
+  const d = curDate(), r = byDate(d); if(!r) return;
+  const tags = Array.isArray(r.tags) ? r.tags : [], on = !tags.includes(k);
+  const next = on ? tags.concat(k) : tags.filter(t => t !== k);
+  setField(d, 'tags', next.length ? next : null);
+  toast(on ? WALKS.find(w => w[0] === k)[1] + ' done' : 'Walk cleared');
   render(true);
 }
 function setTrainedAs(f){
@@ -1195,17 +1214,17 @@ function weightCard(m, tr){
 }
 function strengthCard(){
   const s = strengthStats(rows);
-  if(!s.some(x => x.n)) return `<div class="card"><h2>Strength</h2><p class="muted" style="margin:0">Log the heaviest working set of each session's first lift on the Today screen (Incline Dumbbell Press, Seated Barbell Overhead Press, Machine Hack Squats). Progress shows here.</p></div>`;
+  if(!s.some(x => x.n)) return `<div class="card"><h2>Strength</h2><p class="muted" style="margin:0">Log the heaviest working set of each session's first lift on the Today screen (Chest Press, Machine Hack Squats). Progress shows here.</p></div>`;
   return `<div class="card"><h2>Strength &middot; top set, first lift</h2>
     <table><tr><th>Lift</th><th class="num">First</th><th class="num">Latest</th><th class="num">Best</th><th class="num">+/-</th></tr>
-    ${s.map(x => `<tr><td><span style="color:${DCOLORS[x.type]};font-weight:600">${x.lift}</span>
+    ${s.filter(x => x.n || !OLD_TYPES.includes(x.type)).map(x => `<tr><td><span style="color:${DCOLORS[x.type]};font-weight:600">${x.lift}</span>
         <div class="muted">${x.n ? x.n + ' logged, last ' + fmtD(x.lastDate) : 'none yet'}${x.bestE1rm ? ' &middot; best est. max ' + x.bestE1rm : ''}</div></td>
       <td class="num">${x.n ? x.first : '–'}</td><td class="num">${x.n ? x.last : '–'}</td><td class="num">${x.n ? x.best : '–'}</td>
       <td class="num" style="font-weight:700;color:${x.n > 1 ? (x.change > 0 ? 'var(--good)' : x.change < 0 ? 'var(--bad)' : 'inherit') : 'inherit'}">${x.n > 1 ? sgn(x.change) : '–'}</td></tr>`).join('')}
-    </table><p class="muted" style="margin:8px 0 0">kg. Dumbbell press is per dumbbell. Estimated max needs reps logged with the top set.</p></div>`;
+    </table><p class="muted" style="margin:8px 0 0">kg. Incline dumbbell press is per dumbbell. Estimated max needs reps logged with the top set.</p></div>`;
 }
-const SW_COLORS = {'Chest & Back':'#2E86C1','Shoulders & Arms':'#8E44AD','Legs':'#B7950B'};
-const SW_LABELS = {'Chest & Back':'Incline press','Shoulders & Arms':'Overhead press','Legs':'Hack squat'};
+const SW_COLORS = {'Upper Body':'#1F9D78','Chest & Back':'#2E86C1','Shoulders & Arms':'#8E44AD','Legs':'#B7950B'};
+const SW_LABELS = {'Upper Body':'Chest press','Chest & Back':'Incline press','Shoulders & Arms':'Overhead press','Legs':'Hack squat'};
 function strengthWeightCard(sw){
   if(!sw) return '';
   return `<div class="card"><h2>Strength vs body weight</h2>
@@ -1278,7 +1297,7 @@ function mjCard(m){
   </div>`;
 }
 function journalCard(){
-  const noted = rows.filter(r => (r.notes && String(r.notes).trim()) || (Array.isArray(r.tags) && r.tags.length))
+  const noted = rows.filter(r => (r.notes && String(r.notes).trim()) || topicTags(r).length)
     .sort((a,b) => a.date < b.date ? 1 : -1);
   if(!noted.length) return `<div class="card"><h2>Notes journal</h2><p class="muted">No notes yet. Anything you type in a day's Notes box, and any tags you tap, collect here automatically.</p></div>`;
   // Count each topic note; a day tagged without notes counts once.
@@ -1286,7 +1305,7 @@ function journalCard(){
   noted.forEach(r => {
     const es = parseNotes(r.notes).entries;
     es.forEach(e => { counts[e.topic] = (counts[e.topic] || 0) + 1; });
-    (r.tags || []).forEach(t => { if(!es.some(e => e.topic === t)) counts[t] = (counts[t] || 0) + 1; });
+    topicTags(r).forEach(t => { if(!es.some(e => e.topic === t)) counts[t] = (counts[t] || 0) + 1; });
   });
   const byWeek = {};
   noted.forEach(r => { (byWeek[r.week] = byWeek[r.week] || []).push(r); });
@@ -1302,13 +1321,13 @@ function journalCard(){
           Week ${w} <span class="muted" style="font-weight:400">&middot; ${byWeek[w].length} entr${byWeek[w].length>1?'ies':'y'}</span>
         </summary>
         ${byWeek[w].map(r => { const pn = parseNotes(r.notes);
-          const topics = [...new Set([...(r.tags || []), ...pn.entries.map(e => e.topic)])];
+          const topics = [...new Set([...topicTags(r), ...pn.entries.map(e => e.topic)])];
           return `
           <div class="jentry" data-tags="${esc(topics.join(','))}" style="padding:6px 0 10px 6px" onclick="openDay('${r.date}')">
             <div class="muted" style="margin-bottom:2px">${fmtD(r.date)} &middot;
               <span style="color:${DCOLORS[r.trained_as || r.focus]};font-weight:600">${r.trained_as || r.focus}</span>
               ${r.body_weight != null ? '&middot; ' + r.body_weight + ' kg' : ''}</div>
-            ${(r.tags || []).filter(t => !pn.entries.some(e => e.topic === t)).map(t => '<span class="wtag" data-topic="' + esc(t) + '">' + esc(t) + '</span>').join('')}
+            ${topicTags(r).filter(t => !pn.entries.some(e => e.topic === t)).map(t => '<span class="wtag" data-topic="' + esc(t) + '">' + esc(t) + '</span>').join('')}
             ${pn.entries.map(e => `<div class="jitem" data-topic="${esc(e.topic)}"><span class="chip-s" style="background:var(--soft);color:var(--brass)">${esc(e.topic)}</span><span class="et">${esc(e.time)}</span>${esc(e.text)}</div>`).join('')}
             ${pn.free ? `<div class="jfree" style="font-size:14px;margin-top:3px">${esc(pn.free)}</div>` : ''}
           </div>`; }).join('')}
@@ -1741,31 +1760,30 @@ function saveGoals(){
   commitGoals(g);
   if(restDays().join() !== before){ const n = replanFuture(); toast(n ? 'Goals saved. ' + n + ' days ahead re-planned' : 'Goals saved', 2500); }
 }
-// Re-plan the days after today that hold nothing yet, using the current rest days. The
-// rotation carries on from the last training day on or before today.
-const WEEK_MON = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-function replanFuture(){
-  const t = todayStr(), sorted = [...rows].sort((a,b) => a.date < b.date ? -1 : 1);
-  let rot = 0;
-  for(let i = sorted.length - 1; i >= 0; i--){
-    if(sorted[i].date > t) continue;
-    const idx = ROT.indexOf(sorted[i].focus); if(idx >= 0){ rot = (idx + 1) % 3; break; }
-  }
+// Re-plan days that hold nothing yet, using the current rest days. Anything logged stays.
+function replanFrom(from){
   let n = 0;
-  for(const r of sorted){
-    if(r.date <= t) continue;
-    const untouched = r.status === 'Planned' && r.body_weight == null && !r.notes && r.top_set == null && !(Array.isArray(r.tags) && r.tags.length);
-    if(!untouched){ const idx = ROT.indexOf(r.trained_as || r.focus); if(idx >= 0) rot = (idx + 1) % 3; continue; }
-    const focus = restDays().includes(r.day) ? 'Rest & Recover' : ROT[rot];
-    if(focus !== 'Rest & Recover') rot = (rot + 1) % 3;
-    if(r.focus !== focus){
-      r.focus = focus; r.trained_as = focus; r.target_muscles = MUSCLES[focus];
-      r.updated_at = new Date().toISOString(); dirty.add(r.date); n++;
-    }
+  for(const r of rows){
+    if(r.date < from) continue;
+    const untouched = r.status === 'Planned' && (!r.trained_as || r.trained_as === r.focus) && r.body_weight == null
+      && !r.notes && r.top_set == null && r.top_reps == null && !(Array.isArray(r.tags) && r.tags.length);
+    const focus = focusFor(r.day);
+    if(!untouched || r.focus === focus) continue;
+    r.focus = focus; r.trained_as = focus; r.target_muscles = MUSCLES[focus];
+    r.updated_at = new Date().toISOString(); dirty.add(r.date); n++;
   }
-  if(n){ persist(); scheduleSync(); render(true); }
+  if(n) persist();
   return n;
 }
+function replanFuture(){
+  const n = replanFrom(addDays(todayStr(), 1));
+  if(n){ scheduleSync(); render(true); }
+  return n;
+}
+// v20 moved the week to Upper Body and Legs from this date. Runs after each download, so it
+// never works from a stale copy of a day logged on another device.
+const NEW_WEEK_FROM = '2026-12-22';
+function applyNewWeek(){ const t = todayStr(); return replanFrom(t > NEW_WEEK_FROM ? t : NEW_WEEK_FROM); }
 function addDose(){
   const g = readGoalForm(); if(!g) return;
   const mg = parseFloat(String(document.getElementById('gDoseMg').value).replace(/,/g, '.'));
@@ -2000,6 +2018,7 @@ document.addEventListener('visibilitychange', () => { if(document.hidden) noteAw
 document.querySelector('header h1').addEventListener('click', () => { if(rows.length) showWelcome(); });
 
 extendScheduleIfNeeded();
+if(!cfg) applyNewWeek();   // with a cloud, this waits for the first download
 render();
 maybeWelcome();
 if(cfg) sync();
